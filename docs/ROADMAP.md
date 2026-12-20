@@ -49,7 +49,7 @@
 
 - 학습: three.js 렌더 흐름 ↔ OpenGL, Vite와 ES 모듈, TypeScript 기초(부록 A)
   - 읽기: [Fundamentals](https://threejs.org/manual/#en/fundamentals), [Responsive Design](https://threejs.org/manual/#en/responsive)
-- AI: 프로젝트 구성, 회전 큐브, HUD, Pages 워크플로 ✅
+- AI: 프로젝트 구성, 회전 큐브, HUD, Pages 워크플로, 배포 ✅ → https://ssw20.github.io/panorama-furniture/
 - 본인:
   - [ ] 배포된 링크를 데스크톱·폰에서 열고 HUD 값 확인 (폰의 device DPR과 적용 DPR)
   - [ ] 아래 실험 4개

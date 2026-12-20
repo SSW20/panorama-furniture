@@ -2,7 +2,7 @@
 
 360° 파노라마 사진 위에 3D 가구(glTF)를 놓아 보는 웹 데모. three.js + TypeScript.
 
-**Live demo:** _(배포 후 링크 추가)_
+**Live demo:** https://ssw20.github.io/panorama-furniture/
 
 ## 기능
 

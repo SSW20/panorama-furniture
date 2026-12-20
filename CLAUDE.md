@@ -24,6 +24,8 @@ NAVER LABS "Frontend Engineer (3D Graphics, 인턴십)" 지원용 포트폴리�
 
 - Vite + TypeScript + three.js
 - 배포: GitHub Pages (GitHub Actions, `.github/workflows/deploy.yml`)
+  - 저장소 https://github.com/SSW20/panorama-furniture (공개) → https://ssw20.github.io/panorama-furniture/
+  - main에 push하면 자동 배포. 진행 확인: `gh run list -R SSW20/panorama-furniture`
 - 에셋: Poly Haven (CC0) HDRI 파노라마, glTF 가구 모델. 출처는 README에 기록
 - 압축: glTF-Transform (KTX2/Draco 또는 Meshopt)
 - 스크립트: Python (압축 전후 용량·로딩 시간 비교)
