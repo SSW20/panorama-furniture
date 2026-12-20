@@ -1,0 +1,13 @@
+node_modules/
+dist/
+*.local
+.vite/
+.DS_Store
+Thumbs.db
+
+# Python
+__pycache__/
+.venv/
+
+# 로컬 도구 설정 (Claude Code launch.json 등)
+.claude/

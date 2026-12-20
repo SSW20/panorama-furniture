@@ -1,0 +1,30 @@
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: #111;
+  /* 모바일에서 당겨서 새로고침, 더블탭 확대 같은 브라우저 기본 제스처를 끈다 */
+  overscroll-behavior: none;
+  touch-action: none;
+}
+
+#app {
+  display: block;
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh; /* 모바일 주소창 높이 변화를 반영 */
+}
+
+#hud {
+  position: fixed;
+  left: 12px;
+  bottom: calc(12px + env(safe-area-inset-bottom));
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.55);
+  color: #eee;
+  font: 12px/1.4 ui-monospace, Menlo, Consolas, monospace;
+  pointer-events: none;
+  white-space: pre;
+}

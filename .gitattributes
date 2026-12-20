@@ -1,0 +1,12 @@
+* text=auto eol=lf
+
+# 3D 에셋은 바이너리로 취급 (줄바꿈 변환·diff 금지)
+*.glb binary
+*.gltf -text
+*.bin binary
+*.hdr binary
+*.exr binary
+*.ktx2 binary
+*.jpg binary
+*.png binary
+*.webp binary
