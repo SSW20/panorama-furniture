@@ -59,7 +59,8 @@ export class App {
   readonly tracker: GLResourceTracker | null;
   readonly gpuTimer: GpuTimer;
   readonly measure: MeasureTool;
-  readonly gui = new GUI({ title: '설정' });
+  // 좁은 화면에서는 왼쪽 위 미니맵(150px)과 겹치지 않게 패널 폭을 줄인다
+  readonly gui = new GUI({ title: '설정', width: window.innerWidth < 700 ? Math.max(180, window.innerWidth - 180) : 280 });
 
   /** 보정에 쓸 실제 길이(m). 예: 문 폭, 타일 한 변. */
   knownLength = 0.8;
@@ -139,7 +140,7 @@ export class App {
     this.measure = new MeasureTool(document.body);
     this.scene.add(this.measure.group);
     this.tray = new Tray(
-      [...GLB_FURNITURE.map((f) => ({ id: f.kind as string, label: f.label as string })), { id: 'bookshelf', label: '책장(절차적)' }, { id: 'measure', label: '거리 재기' }],
+      [...GLB_FURNITURE.map((f) => ({ id: f.kind as string, label: f.label as string })), { id: 'bookshelf', label: '책장' }, { id: 'measure', label: '거리' }],
       {
         onArm: (id) => {
           if (id === 'measure') toast('바닥에서 시작점과 끝점을 차례로 누른다');
@@ -559,7 +560,6 @@ export class App {
   // --- HUD·패널 ---------------------------------------------------------------
 
   private setupHud(): void {
-    const gl = this.gl;
     const maxTex = this.renderer.capabilities.maxTextureSize;
     const info = this.renderer.info;
     this.hud.addLine(() => `three.js r${THREE.REVISION}  ${this.hud.fps.toFixed(0)} fps`);
@@ -574,7 +574,7 @@ export class App {
         `geo ${info.memory.geometries} tex ${info.memory.textures} prog ${info.programs?.length ?? 0}`,
     );
     this.hud.addLine(() => {
-      if (!this.tracker) return 'GL 추적: installGLResourceTracker 미구현 (본인)';
+      if (!this.tracker) return 'GL 추적: 미구현 (본인)';
       const s = this.tracker.snapshot();
       const mb = (s.bufferBytes + s.textureBytes) / (1024 * 1024);
       return (
@@ -587,7 +587,7 @@ export class App {
         `DPR ${+this.renderer.getPixelRatio().toFixed(2)} (device ${+window.devicePixelRatio.toFixed(2)})  ` +
         `buffer ${this.bufferSize.x}×${this.bufferSize.y}`,
     );
-    this.hud.addLine(() => `max texture ${maxTex}  pano ${this.pano.backgroundWidth()}px  ${gl.getParameter(gl.VERSION)}`);
+    this.hud.addLine(() => `maxTex ${maxTex}  pano ${this.pano.backgroundWidth()}px`);
     this.hud.addLine(() => `본인 함수 ${mineDoneCount()}/${MINE.length} 구현`);
   }
 
@@ -631,6 +631,9 @@ export class App {
     const r = this.gui.addFolder('렌더링');
     r.add(this, 'maxPixelRatio', [1, 1.5, 2, 3]).name('DPR 상한').onChange(() => this.resize());
     r.add(this, 'onDemand').name('바뀔 때만 그리기');
+    r.add({ show: true }, 'show')
+      .name('HUD 보기')
+      .onChange((v: boolean) => this.el.hud.classList.toggle('hidden', !v));
 
     if (window.innerWidth < 700) this.gui.close();
   }

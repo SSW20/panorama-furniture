@@ -10,7 +10,7 @@ export const GLB_FURNITURE = [
   { kind: 'sofa', label: '소파', file: 'sofa_02.glb', heightM: 0.709 },
   { kind: 'chair', label: '암체어', file: 'modern_arm_chair_01.glb', heightM: 1.023 },
   { kind: 'table', label: '테이블', file: 'wooden_table_02.glb', heightM: 0.800 },
-  { kind: 'shelf', label: '철제 선반', file: 'steel_frame_shelves_01.glb', heightM: 2.141 },
+  { kind: 'shelf', label: '선반', file: 'steel_frame_shelves_01.glb', heightM: 2.141 },
 ] as const;
 export type GlbKind = (typeof GLB_FURNITURE)[number]['kind'];
 

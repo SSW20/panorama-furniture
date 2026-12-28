@@ -29,6 +29,11 @@ body {
   font: 12px/1.4 ui-monospace, Menlo, Consolas, monospace;
   pointer-events: none;
   white-space: pre;
+  max-width: calc(100vw - 44px);
+  overflow: hidden;
+}
+#hud.hidden {
+  display: none;
 }
 
 #minimap {
@@ -196,6 +201,14 @@ body {
   #hud {
     font-size: 10px;
     bottom: calc(130px + env(safe-area-inset-bottom));
+  }
+  #tray {
+    gap: 4px;
+    padding: 4px;
+  }
+  #tray button {
+    min-width: 0;
+    padding: 6px 9px;
   }
   #selection {
     left: 12px;

@@ -48,20 +48,21 @@ NAVER LABS "Frontend Engineer (3D Graphics, 인턴십)" 지원용 포트폴리�
 
 하지 않음: 3D 재구성, AI 깊이 추정
 
-## 일정
+## 단계
 
-날짜별 학습 목표, 본인 작성 범위, 실험, 자기 점검 질문은 [docs/ROADMAP.md](docs/ROADMAP.md)에 있다.
+날짜 대신 단계 순서로 진행한다. 학습 목표, 본인 작성 범위, 실험, 자기 점검 질문은 [docs/ROADMAP.md](docs/ROADMAP.md)에 있다(그 문서의 Day 구분은 내용 묶음으로만 본다).
 
-| 날짜 | 목표 |
-| --- | --- |
-| 12/21 | Vite+TS+three.js 구성, 회전하는 큐브, GitHub Pages 배포까지 |
-| 12/22–23 | 360° 파노라마 배경과 둘러보기(마우스·터치) |
-| 12/24–26 | glTF 가구 로드, 레이캐스트 배치, 이동·회전 |
-| 12/27–29 | 환경광과 그림자, 합성감 다듬기 |
-| 12/30 | 성능·모바일, 압축, Python 비교 스크립트 |
-| 12/31 | README, VERIFICATION.md, 스크린샷·GIF |
-| 1/1–1/2 | 포트폴리오·지원서 반영 |
-| 1/3 | 최종 점검, 제출 |
+1. 에셋 받기와 출처 정리 — 완료
+2. 파노라마 뷰어 — 완료 (본인: `rotateBy`, `zoomBy`, `uvToDir`, `dirToUv`)
+3. 화면 좌표 → 바닥 좌표 — 완료 (본인: `screenToRay`, `intersectRayPlane`)
+4. 가구 배치·편집, v0.1 태그 — 완료 (본인: `beginMove`, `moveTo`, `rotateSelected`)
+5. 조명과 그림자 — 완료 (본인: `fitShadowCamera`, bias 조절)
+6. 성능 모니터 — 완료 (본인: `installGLResourceTracker`)
+7. 절차적 책장과 해제 검증 — 완료
+8. 바닥 거리 측정과 높이 보정 — 완료, 기능 동결
+9. 기기 확인과 최종 배포
+
+본인 함수 구현, 실측 기록, VERIFICATION.md, 포트폴리오 문서는 개발자가 한다.
 
 ## 작업 규칙
 
@@ -84,7 +85,7 @@ NAVER LABS "Frontend Engineer (3D Graphics, 인턴십)" 지원용 포트폴리�
 - 개발자가 작성한 코드는 리뷰하되, 고친 코드를 바로 주지 말고 문제가 있는 줄과 이유를 먼저 짚는다.
 - 기능마다 "예측 → 실험" 2~3개를 제안하되 정답은 개발자가 실험한 뒤에 설명한다.
 - 설명은 OpenGL / DX11 개념에 대응시킨다.
-- 날짜별 진행은 ROADMAP.md의 체크박스로 관리한다.
+- 진행은 위 단계 목록과 HUD의 "본인 함수 n/11"로 관리한다.
 
 ## 명령어
 
@@ -100,4 +101,10 @@ npm run preview      # dist/ 를 로컬에서 서빙해 배포본과 같은 조�
 
 - `vite.config.ts`의 `base: './'` — Pages 하위 경로(`/<repo>/`)와 무관하게 동작.
   런타임에 fetch하는 에셋(HDRI, glTF)은 `public/` 아래에 두고 `import.meta.env.BASE_URL + 'path'`로 부른다.
-- 해상도 배율은 `MAX_PIXEL_RATIO`(src/main.ts)로 제한. 화면 좌하단 HUD에 FPS·DPR·버퍼 크기 표시.
+- 해상도 배율은 `App.maxPixelRatio`(src/app.ts, 기본 2)로 제한. 설정 > 렌더링에서 바꿀 수 있다.
+- 본인 함수 목록은 `src/todo.ts`의 `MINE`. 앱은 `tryMine()`으로 부르고, 미구현(`NotImplemented`)이면 건너뛰거나 three.js 기본 기능으로 대신한다.
+- 모듈: `app.ts`(생성 순서·입력 분배·렌더 루프), `panorama/`, `input/`, `geometry/`, `furniture/`, `lighting/`, `measure/`, `perf/`, `ui/`.
+- 리소스 소유: GLB 템플릿은 `FurnitureLibrary`가 소유하고 놓인 가구는 clone(공유)이라 삭제할 때 해제하지 않는다. 절차적 책장은 자기 리소스를 소유한다.
+- r187은 equirect 배경을 처음 그릴 때 내부 큐브맵(한 면 = 사진 높이)으로 바꿔 캐시한다. 배경 텍스처를 dispose하면 같이 해제된다.
+- `steel_frame_shelves_01.glb`는 파일 안 크기가 실제의 10배라 `FurnitureLibrary`가 Poly Haven 높이에 맞춘다.
+- WebGL2 컨텍스트는 `app.ts`가 직접 만들고 GL 추적기를 설치한 뒤 렌더러에 넘긴다.
