@@ -19,6 +19,14 @@ import { fitShadowCamera } from './lighting/shadowFit';
 import type { Controller } from 'lil-gui';
 import { installGLResourceTracker, type GLResourceTracker } from './perf/GLResourceTracker';
 import { GpuTimer } from './perf/GpuTimer';
+import { Bookshelf, BOOKSHELF_LIMITS, DEFAULT_BOOKSHELF, type BookshelfParams, type BuildMode } from './furniture/procedural/Bookshelf';
+import {
+  benchBookshelfChurn,
+  benchGlbLoadUnload,
+  benchPanoramaSwap,
+  benchPlaceDelete,
+  type BenchContext,
+} from './perf/benchmarks';
 
 export interface AppElements {
   canvas: HTMLCanvasElement;
@@ -56,6 +64,13 @@ export class App {
   /** 가구가 자기 그림자를 받는다. 켜면 bias가 작을 때 줄무늬(shadow acne)가 생긴다. */
   selfShadow = false;
   private sunUi = { azimuth: 0, elevation: 0 };
+  /** 새로 놓을 책장의 값이자, 책장을 고르면 그 책장의 값. */
+  private shelfUi: BookshelfParams & { mode: BuildMode } = { ...DEFAULT_BOOKSHELF, mode: 'shared' };
+  private shelfControllers: Controller[] = [];
+  /** true면 실험에서 해제를 생략한다(누수 대조군). */
+  benchLeak = false;
+  private benchLog: string[] = [];
+  private benchBusy = false;
   private sunControllers: Controller[] = [];
 
   /** 바닥에서 카메라까지 높이(m). 모든 바닥 거리가 이 값에 비례한다. */
@@ -115,7 +130,7 @@ export class App {
     this.scene.add(this.editor.group);
     this.editor.onChange = () => this.onFurnitureChanged();
     this.tray = new Tray(
-      GLB_FURNITURE.map((f) => ({ id: f.kind, label: f.label })),
+      [...GLB_FURNITURE.map((f) => ({ id: f.kind as string, label: f.label as string })), { id: 'bookshelf', label: '책장(절차적)' }],
       {
         onArm: (id) => {
           if (id) toast('바닥을 누르면 그 자리에 놓는다');
@@ -200,13 +215,22 @@ export class App {
   }
 
   private async placeArmed(clientX: number, clientY: number): Promise<void> {
-    const kind = this.tray.armed as GlbKind;
+    const armed = this.tray.armed;
     const p = this.picker.floorPoint(clientX, clientY, new THREE.Vector3());
     if (!p) {
       toast('바닥을 눌러야 놓을 수 있다');
       return;
     }
     this.tray.arm(null);
+    if (armed === 'bookshelf') {
+      const { mode, ...params } = this.shelfUi;
+      const shelf = new Bookshelf(params, mode);
+      const item = this.editor.add('bookshelf', '책장', shelf, p, this.camera.position, () => shelf.dispose());
+      this.select(item);
+      toast(`책장 놓음 · 판 ${shelf.partCount}개, 방식 ${mode} · 설정 > 절차적 책장에서 크기 조절`);
+      return;
+    }
+    const kind = armed as GlbKind;
     const label = GLB_FURNITURE.find((f) => f.kind === kind)?.label ?? kind;
     toast(`${label} 불러오는 중…`);
     try {
@@ -223,6 +247,59 @@ export class App {
   private select(item: PlacedItem | null): void {
     this.editor.select(item);
     this.tray.showSelection(item ? item.label : null);
+    if (item && item.root instanceof Bookshelf) {
+      Object.assign(this.shelfUi, item.root.params, { mode: item.root.mode });
+      for (const c of this.shelfControllers) c.updateDisplay();
+    }
+  }
+
+  /** 책장 패널 값이 바뀌면, 고른 것이 책장일 때 그 책장을 다시 만든다. */
+  private onShelfUiChanged(): void {
+    const sel = this.editor.selected;
+    if (!sel || !(sel.root instanceof Bookshelf)) return;
+    const { mode, ...params } = this.shelfUi;
+    const warnings = sel.root.set(params, mode);
+    if (warnings.length > 0) {
+      toast(warnings.join(' · '));
+      Object.assign(this.shelfUi, sel.root.params);
+      for (const c of this.shelfControllers) c.updateDisplay();
+    }
+    this.editor.refreshSelection();
+    this.onFurnitureChanged();
+  }
+
+  private benchContext(): BenchContext {
+    return {
+      renderer: this.renderer,
+      scene: this.scene,
+      camera: this.camera,
+      library: this.library,
+      editor: this.editor,
+      pano: this.pano,
+      tracker: this.tracker,
+      bookshelfMode: this.shelfUi.mode,
+    };
+  }
+
+  private async runBench(name: string, fn: (ctx: BenchContext, leak: boolean) => Promise<string>): Promise<void> {
+    if (this.benchBusy) {
+      toast('실험이 진행 중이다');
+      return;
+    }
+    this.benchBusy = true;
+    toast(`${name} 실행 중…`, { ms: 60000 });
+    try {
+      const text = await fn(this.benchContext(), this.benchLeak);
+      this.benchLog.unshift(text);
+      showResults('해제 검증 실험', [`시각 ${new Date().toLocaleString()}`, ...this.benchLog].join('\n\n'));
+      toast(`${name} 끝`);
+    } catch (err) {
+      console.error(err);
+      toast(`${name} 실패: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      this.benchBusy = false;
+      this.requestRender();
+    }
   }
 
   private dragStart(clientX: number, clientY: number): DragMode {
@@ -477,15 +554,50 @@ export class App {
     rf.add(ray, 'impl', { 'three.js (기준)': 'three', '내 구현': 'mine' })
       .name('계산 방식')
       .onChange((v: RayImpl) => (this.picker.impl = v));
-    rf.add({ run: () => this.selfCheck() }, 'run').name('자체 점검 실행');
 
     this.setupLightingGui();
+    this.setupShelfGui();
+    this.setupBenchGui();
 
     const r = this.gui.addFolder('렌더링');
     r.add(this, 'maxPixelRatio', [1, 1.5, 2, 3]).name('DPR 상한').onChange(() => this.resize());
     r.add(this, 'onDemand').name('바뀔 때만 그리기');
 
     if (window.innerWidth < 700) this.gui.close();
+  }
+
+  private setupShelfGui(): void {
+    const f = this.gui.addFolder('절차적 책장');
+    const on = () => this.onShelfUiChanged();
+    const L = BOOKSHELF_LIMITS;
+    this.shelfControllers = [
+      f.add(this.shelfUi, 'width', L.width[0], L.width[1], 0.01).name('폭 (m)').onChange(on),
+      f.add(this.shelfUi, 'height', L.height[0], L.height[1], 0.01).name('높이 (m)').onChange(on),
+      f.add(this.shelfUi, 'depth', L.depth[0], L.depth[1], 0.01).name('깊이 (m)').onChange(on),
+      f.add(this.shelfUi, 'shelves', L.shelves[0], L.shelves[1], 1).name('선반 수').onChange(on),
+      f.add(this.shelfUi, 'thickness', L.thickness[0], L.thickness[1], 0.001).name('판 두께 (m)').onChange(on),
+      f.addColor(this.shelfUi, 'color').name('색').onChange(on),
+      f.add(this.shelfUi, 'mode', {
+        '공유 단위 상자': 'shared',
+        '판마다 geometry': 'perBox',
+        InstancedMesh: 'instanced',
+        '병합 geometry': 'merged',
+      })
+        .name('만드는 방식')
+        .onChange(on),
+    ];
+    f.close();
+  }
+
+  private setupBenchGui(): void {
+    const f = this.gui.addFolder('실험');
+    f.add({ run: () => this.selfCheck() }, 'run').name('자체 점검 (본인 함수 비교)');
+    f.add(this, 'benchLeak').name('누수 대조군 (해제 생략)');
+    f.add({ run: () => void this.runBench('GLB 불러오기·해제 ×20', (c, l) => benchGlbLoadUnload(c, 20, l)) }, 'run').name('GLB 불러오기·해제 ×20');
+    f.add({ run: () => void this.runBench('책장 매개변수 ×100', (c, l) => benchBookshelfChurn(c, 100, l)) }, 'run').name('책장 매개변수 변경 ×100');
+    f.add({ run: () => void this.runBench('책장 놓기·지우기 ×100', (c, l) => benchPlaceDelete(c, 100, l)) }, 'run').name('책장 놓기·지우기 ×100');
+    f.add({ run: () => void this.runBench('파노라마 교체 ×10', (c, l) => benchPanoramaSwap(c, 10, l)) }, 'run').name('파노라마 교체 ×10');
+    f.close();
   }
 
   private setupLightingGui(): void {

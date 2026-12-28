@@ -26,6 +26,11 @@ export type PanoramaId = (typeof PANORAMAS)[number]['id'];
  * toneMapped = false로 그린다). 이미 톤매핑된 사진을 또 톤매핑하지 않기 위해서다.
  *
  * 리소스 소유: 배경 텍스처와 PMREM 렌더 타깃은 이 클래스가 소유하고, 교체할 때 이전 것을 해제한다.
+ *
+ * 숨은 GPU 리소스: r187은 equirect 배경을 그대로 그리지 않고 WebGLEnvironments가 처음 그릴 때
+ * 큐브 렌더 타깃(한 면 = 사진 높이, 4K 사진이면 2048²×6면)으로 바꿔 캐시한다. 이 큐브맵은
+ * 배경 텍스처의 dispose 이벤트에 묶여 있어서, 배경 텍스처를 dispose하면 같이 해제된다.
+ * (파노라마 교체 실험의 누수 대조군에서 교체 1회당 텍스처가 3개(사진·큐브맵·PMREM)씩 느는 이유)
  */
 export class PanoramaView {
   current: PanoramaId | null = null;
