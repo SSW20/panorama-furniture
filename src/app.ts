@@ -17,6 +17,8 @@ import { Tray } from './ui/tray';
 import { Lighting } from './lighting/Lighting';
 import { fitShadowCamera } from './lighting/shadowFit';
 import type { Controller } from 'lil-gui';
+import { installGLResourceTracker, type GLResourceTracker } from './perf/GLResourceTracker';
+import { GpuTimer } from './perf/GpuTimer';
 
 export interface AppElements {
   canvas: HTMLCanvasElement;
@@ -43,6 +45,10 @@ export class App {
   readonly editor = new FurnitureEditor();
   readonly tray: Tray;
   readonly lighting: Lighting;
+  readonly gl: WebGL2RenderingContext;
+  /** 본인 GL 리소스 추적기. 미구현이면 null. */
+  readonly tracker: GLResourceTracker | null;
+  readonly gpuTimer: GpuTimer;
   readonly gui = new GUI({ title: '설정' });
 
   /** 그림자 카메라 범위를 가구에 맞춰 자동으로 정한다(fitShadowCamera, 본인 TODO). */
@@ -69,7 +75,23 @@ export class App {
   private readonly tmpUv2 = new THREE.Vector2();
 
   constructor(private readonly el: AppElements) {
-    this.renderer = new THREE.WebGLRenderer({ canvas: el.canvas, antialias: true });
+    // 컨텍스트를 직접 만들어 추적기를 먼저 설치한 뒤 렌더러에 넘긴다.
+    // (three.js가 생성자 안에서 만드는 GL 객체까지 세려고. 컨텍스트 속성은 three.js 기본값 + antialias)
+    const gl = el.canvas.getContext('webgl2', {
+      alpha: false,
+      antialias: true,
+      depth: true,
+      stencil: false,
+      premultipliedAlpha: true,
+      preserveDrawingBuffer: false,
+      powerPreference: 'default',
+    });
+    if (!gl) throw new Error('WebGL2를 쓸 수 없는 브라우저다');
+    this.gl = gl;
+    const t = tryMine('installGLResourceTracker', () => installGLResourceTracker(gl));
+    this.tracker = t.ok ? t.value : null;
+    this.gpuTimer = new GpuTimer(gl);
+    this.renderer = new THREE.WebGLRenderer({ canvas: el.canvas, context: gl, antialias: true });
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
 
     this.camera.position.set(0, this.cameraHeight, 0);
@@ -362,11 +384,14 @@ export class App {
     let cpuMs: number | null = null;
     if (!this.onDemand || this.needsRender) {
       const t0 = performance.now();
+      this.gpuTimer.begin();
       this.renderer.render(this.scene, this.camera);
+      this.gpuTimer.end();
       cpuMs = performance.now() - t0;
       this.needsRender = false;
     }
 
+    this.gpuTimer.poll();
     this.updateMinimap();
     this.hud.tick(time, cpuMs);
   };
@@ -403,10 +428,29 @@ export class App {
   // --- HUD·패널 ---------------------------------------------------------------
 
   private setupHud(): void {
-    const gl = this.renderer.getContext();
+    const gl = this.gl;
     const maxTex = this.renderer.capabilities.maxTextureSize;
+    const info = this.renderer.info;
     this.hud.addLine(() => `three.js r${THREE.REVISION}  ${this.hud.fps.toFixed(0)} fps`);
-    this.hud.addLine(() => `frame ${this.hud.frameMs.toFixed(1)} ms  cpu ${this.hud.cpuMs.toFixed(2)} ms`);
+    this.hud.addLine(() => {
+      const g = this.gpuTimer.averageMs();
+      const gpu = !this.gpuTimer.supported ? 'gpu 타이머 미지원' : g === null ? 'gpu …' : `gpu ${g.toFixed(2)} ms`;
+      return `frame ${this.hud.frameMs.toFixed(1)} ms  cpu ${this.hud.cpuMs.toFixed(2)} ms  ${gpu}`;
+    });
+    this.hud.addLine(
+      () =>
+        `draw ${info.render.calls}  tri ${info.render.triangles}  ` +
+        `geo ${info.memory.geometries} tex ${info.memory.textures} prog ${info.programs?.length ?? 0}`,
+    );
+    this.hud.addLine(() => {
+      if (!this.tracker) return 'GL 추적: installGLResourceTracker 미구현 (본인)';
+      const s = this.tracker.snapshot();
+      const mb = (s.bufferBytes + s.textureBytes) / (1024 * 1024);
+      return (
+        `GL buf ${s.buffers} tex ${s.textures} fbo ${s.framebuffers} rb ${s.renderbuffers} ` +
+        `prog ${s.programs} sh ${s.shaders} vao ${s.vertexArrays}  ~${mb.toFixed(1)} MB`
+      );
+    });
     this.hud.addLine(
       () =>
         `DPR ${+this.renderer.getPixelRatio().toFixed(2)} (device ${+window.devicePixelRatio.toFixed(2)})  ` +
