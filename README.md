@@ -37,6 +37,15 @@ AI 코딩 도구로 초안을 만들고, 직접 확인하고 고친 내용을 [V
 
 ## 에셋 출처
 
-| 에셋 | 출처 | 라이선스 |
-| --- | --- | --- |
-| _(추가 예정)_ | | |
+모든 에셋은 [Poly Haven](https://polyhaven.com)의 CC0 자산이다. CC0라 표기 의무는 없지만 작성자를 밝힌다.
+
+| 파일 | 원본 | 작성자 | 라이선스 | 변경 사항 |
+| --- | --- | --- | --- | --- |
+| `public/pano/small_empty_house_{4k,2k}.jpg`, `_1k.hdr` | [Small Empty House](https://polyhaven.com/a/small_empty_house) | Poly Haven | CC0 | 톤매핑 JPG(8192×4096)를 4096·2048 폭으로 축소, HDR은 1k 원본 |
+| `public/pano/small_empty_room_1_{4k,2k}.jpg`, `_1k.hdr` | [Small Empty Room 1](https://polyhaven.com/a/small_empty_room_1) | Poly Haven | CC0 | 같음 |
+| `public/models/sofa_02.glb` | [Sofa 02](https://polyhaven.com/a/sofa_02) | Kirill Sannikov | CC0 | 1k glTF를 GLB 한 파일로 묶음(glTF-Transform `copy`) |
+| `public/models/modern_arm_chair_01.glb` | [Modern Arm Chair 01](https://polyhaven.com/a/modern_arm_chair_01) | Vibrant Nordic | CC0 | 같음 |
+| `public/models/wooden_table_02.glb` | [Wooden Table 02](https://polyhaven.com/a/wooden_table_02) | Serhii Khromov | CC0 | 같음 |
+| `public/models/steel_frame_shelves_01.glb` | [Steel Frame Shelves 01](https://polyhaven.com/a/steel_frame_shelves_01) | James Ray Cock | CC0 | 같음 |
+
+라이브러리: [three.js](https://threejs.org) (MIT), [lil-gui](https://lil-gui.georgealways.com) (MIT).
