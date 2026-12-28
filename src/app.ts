@@ -8,6 +8,9 @@ import { Minimap, type MinimapDot } from './ui/Minimap';
 import { PerfHud } from './perf/PerfHud';
 import { toast } from './ui/toast';
 import { MINE, mineDoneCount, tryMine } from './todo';
+import { FloorPicker, type RayImpl } from './geometry/FloorPicker';
+import { runSelfCheck } from './perf/selfCheck';
+import { showResults } from './ui/results';
 
 export interface AppElements {
   canvas: HTMLCanvasElement;
@@ -29,7 +32,13 @@ export class App {
   readonly pano: PanoramaView;
   readonly hud: PerfHud;
   readonly minimap: Minimap;
+  readonly picker: FloorPicker;
   readonly gui = new GUI({ title: '설정' });
+
+  /** 바닥에서 카메라까지 높이(m). 모든 바닥 거리가 이 값에 비례한다. */
+  cameraHeight = 1.5;
+  /** 마지막으로 누른 바닥 위치 표시. */
+  private readonly floorMarker: THREE.Mesh;
 
   /** 고해상도 폰(DPR 3)에서 픽셀 수가 9배가 되는 것을 막는다. */
   maxPixelRatio = 2;
@@ -45,15 +54,25 @@ export class App {
     this.renderer = new THREE.WebGLRenderer({ canvas: el.canvas, antialias: true });
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
 
-    this.camera.position.set(0, 1.5, 0);
+    this.camera.position.set(0, this.cameraHeight, 0);
     this.look = new LookControls(this.camera);
     this.pano = new PanoramaView(this.renderer, this.scene);
     this.hud = new PerfHud(el.hud);
     this.minimap = new Minimap(el.minimap);
     this.minimap.onPick = (u, v) => this.onMinimapPick(u, v);
+    this.picker = new FloorPicker(this.camera, el.canvas);
+
+    // 바닥 표시: 납작한 고리. 바닥(y = 0)과 겹쳐 깜빡이지 않게 1mm 띄운다.
+    this.floorMarker = new THREE.Mesh(
+      new THREE.RingGeometry(0.06, 0.09, 32).rotateX(-Math.PI / 2),
+      new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.9 }),
+    );
+    this.floorMarker.position.y = 0.001;
+    this.floorMarker.visible = false;
+    this.scene.add(this.floorMarker);
 
     new PointerRouter(el.canvas, {
-      onTap: () => {},
+      onTap: (x, y) => this.tap(x, y),
       onDragStart: () => 'look',
       onLookDrag: (dx, dy) => this.lookDrag(dx, dy),
       onMoveDrag: () => {},
@@ -87,6 +106,44 @@ export class App {
   private zoom(scale: number): void {
     const r = tryMine('LookControls.zoomBy', () => this.look.zoomBy(scale));
     if (!r.ok) toast('확대: LookControls.zoomBy가 아직 비어 있다 (본인 TODO)', { once: true });
+  }
+
+  private readonly tmpHit = new THREE.Vector3();
+
+  private tap(clientX: number, clientY: number): void {
+    const p = this.picker.floorPoint(clientX, clientY, this.tmpHit);
+    if (!p) {
+      toast('바닥이 아니다(수평선 위이거나 너무 멀다)');
+      return;
+    }
+    this.floorMarker.position.set(p.x, 0.001, p.z);
+    this.floorMarker.visible = true;
+    const d = Math.hypot(p.x - this.camera.position.x, p.z - this.camera.position.z);
+    toast(`바닥 (${p.x.toFixed(2)}, ${p.z.toFixed(2)}) m · 카메라에서 수평 ${d.toFixed(2)} m`);
+    this.requestRender();
+  }
+
+  /**
+   * 카메라 높이를 바꾼다. 바닥 위 점은 h · d.xz / (−d.y)라서 h에 정확히 비례한다.
+   * 그래서 이미 놓인 것들의 xz를 같은 비율로 옮기면 사진 속 같은 픽셀에 그대로 남는다.
+   */
+  setCameraHeight(h: number): void {
+    const ratio = h / this.cameraHeight;
+    this.cameraHeight = h;
+    this.camera.position.y = h;
+    this.floorMarker.position.x *= ratio;
+    this.floorMarker.position.z *= ratio;
+    this.requestRender();
+  }
+
+  private selfCheck(): void {
+    const text = runSelfCheck({
+      camera: this.camera,
+      canvas: this.el.canvas,
+      floor: this.picker.floor,
+      threeRay: (x, y) => this.picker.threeRay(x, y),
+    });
+    showResults('자체 점검', text);
   }
 
   private onMinimapPick(_u: number, _v: number): void {
@@ -171,6 +228,18 @@ export class App {
     f.add(state, 'panorama', Object.fromEntries(PANORAMAS.map((p) => [p.label, p.id])))
       .name('사진')
       .onChange((id: PanoramaId) => void this.loadPanorama(id));
+
+    const cam = { height: this.cameraHeight };
+    f.add(cam, 'height', 0.8, 2.2, 0.01)
+      .name('카메라 높이 (m)')
+      .onChange((h: number) => this.setCameraHeight(h));
+
+    const ray = { impl: this.picker.impl as RayImpl };
+    const rf = this.gui.addFolder('레이');
+    rf.add(ray, 'impl', { 'three.js (기준)': 'three', '내 구현': 'mine' })
+      .name('계산 방식')
+      .onChange((v: RayImpl) => (this.picker.impl = v));
+    rf.add({ run: () => this.selfCheck() }, 'run').name('자체 점검 실행');
 
     const r = this.gui.addFolder('렌더링');
     r.add(this, 'maxPixelRatio', [1, 1.5, 2, 3]).name('DPR 상한').onChange(() => this.resize());
