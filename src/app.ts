@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import GUI from 'lil-gui';
 import { LookControls } from './panorama/LookControls';
 import { PANORAMAS, PanoramaView, type PanoramaId } from './panorama/PanoramaView';
-import { dirToUv } from './panorama/equirect';
+import { dirToUv, uvToDir } from './panorama/equirect';
 import { PointerRouter, type DragMode } from './input/PointerRouter';
 import { Minimap, type MinimapDot } from './ui/Minimap';
 import { PerfHud } from './perf/PerfHud';
@@ -14,6 +14,9 @@ import { showResults } from './ui/results';
 import { FurnitureLibrary, GLB_FURNITURE, type GlbKind } from './furniture/FurnitureLibrary';
 import { FurnitureEditor, ROTATE_STEP, type PlacedItem } from './furniture/FurnitureEditor';
 import { Tray } from './ui/tray';
+import { Lighting } from './lighting/Lighting';
+import { fitShadowCamera } from './lighting/shadowFit';
+import type { Controller } from 'lil-gui';
 
 export interface AppElements {
   canvas: HTMLCanvasElement;
@@ -39,7 +42,15 @@ export class App {
   readonly library = new FurnitureLibrary();
   readonly editor = new FurnitureEditor();
   readonly tray: Tray;
+  readonly lighting: Lighting;
   readonly gui = new GUI({ title: '설정' });
+
+  /** 그림자 카메라 범위를 가구에 맞춰 자동으로 정한다(fitShadowCamera, 본인 TODO). */
+  autoFitShadow = false;
+  /** 가구가 자기 그림자를 받는다. 켜면 bias가 작을 때 줄무늬(shadow acne)가 생긴다. */
+  selfShadow = false;
+  private sunUi = { azimuth: 0, elevation: 0 };
+  private sunControllers: Controller[] = [];
 
   /** 바닥에서 카메라까지 높이(m). 모든 바닥 거리가 이 값에 비례한다. */
   cameraHeight = 1.5;
@@ -55,6 +66,7 @@ export class App {
   private readonly bufferSize = new THREE.Vector2();
   private readonly tmpDir = new THREE.Vector3();
   private readonly tmpUv = new THREE.Vector2();
+  private readonly tmpUv2 = new THREE.Vector2();
 
   constructor(private readonly el: AppElements) {
     this.renderer = new THREE.WebGLRenderer({ canvas: el.canvas, antialias: true });
@@ -77,8 +89,9 @@ export class App {
     this.floorMarker.visible = false;
     this.scene.add(this.floorMarker);
 
+    this.lighting = new Lighting(this.renderer, this.scene);
     this.scene.add(this.editor.group);
-    this.editor.onChange = () => this.requestRender();
+    this.editor.onChange = () => this.onFurnitureChanged();
     this.tray = new Tray(
       GLB_FURNITURE.map((f) => ({ id: f.kind, label: f.label })),
       {
@@ -267,8 +280,61 @@ export class App {
     showResults('자체 점검', text);
   }
 
-  private onMinimapPick(_u: number, _v: number): void {
-    toast('미니맵 클릭은 5단계(태양 방향)에서 연결한다');
+  /** 미니맵을 누른 곳을 태양 방향으로. 사진에서 태양·창이 보이는 곳을 누르면 그림자 방향이 사진과 맞는다. */
+  private onMinimapPick(u: number, v: number): void {
+    if (this.setSunFromUv(u, v)) toast(`태양 방향: 미니맵 (${u.toFixed(3)}, ${v.toFixed(3)})`);
+  }
+
+  private setSunFromUv(u: number, v: number): boolean {
+    const r = tryMine('uvToDir', () => uvToDir(u, v, new THREE.Vector3()));
+    if (!r.ok) {
+      toast('uvToDir 미구현 (본인 TODO) → 설정 > 조명의 방위각·고도 슬라이더로 정할 수 있다', { once: true });
+      return false;
+    }
+    this.lighting.setSunDirection(r.value);
+    this.syncSunUi();
+    this.requestRender();
+    return true;
+  }
+
+  private syncSunUi(): void {
+    const a = this.lighting.sunAngles();
+    this.sunUi.azimuth = Math.round(a.azimuthDeg);
+    this.sunUi.elevation = Math.round(a.elevationDeg);
+    for (const c of this.sunControllers) c.updateDisplay();
+  }
+
+  // --- 가구·그림자 -------------------------------------------------------------
+
+  private onFurnitureChanged(): void {
+    for (const it of this.editor.items) this.applyShadowFlags(it.root);
+    this.refitShadow();
+    this.requestRender();
+  }
+
+  private applyShadowFlags(root: THREE.Object3D): void {
+    root.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (m.isMesh) {
+        m.castShadow = true;
+        m.receiveShadow = this.selfShadow;
+      }
+    });
+  }
+
+  /** 자동 맞춤이 켜져 있으면 본인 fitShadowCamera로, 아니면 고정 범위로 그림자 카메라를 정한다. */
+  private refitShadow(): void {
+    if (this.autoFitShadow && this.editor.items.length > 0) {
+      const boxes = this.editor.items.map((it) => new THREE.Box3().setFromObject(it.root));
+      const r = tryMine('fitShadowCamera', () => fitShadowCamera(this.lighting.sun, boxes));
+      if (!r.ok) {
+        toast('fitShadowCamera 미구현 (본인 TODO) → 고정 범위 사용', { once: true });
+        this.lighting.applyRange();
+      }
+    } else {
+      this.lighting.applyRange();
+    }
+    this.lighting.invalidate();
   }
 
   // --- 파노라마 ---------------------------------------------------------------
@@ -278,6 +344,9 @@ export class App {
     this.el.loading.classList.remove('hidden');
     await this.pano.load(id);
     if (this.pano.image) this.minimap.setImage(this.pano.image);
+    // HDR에서 가장 밝은 곳을 태양 후보로. uvToDir가 아직 없으면 기본 방향을 유지한다.
+    const b = this.pano.brightest;
+    if (b) this.setSunFromUv(b.u, b.v);
     this.el.loading.classList.add('hidden');
     this.requestRender();
   }
@@ -307,6 +376,10 @@ export class App {
     this.camera.getWorldDirection(this.tmpDir);
     const view = tryMine('dirToUv', () => dirToUv(this.tmpDir, this.tmpUv));
     if (view.ok) dots.push({ u: view.value.x, v: view.value.y, color: '#ffffff' });
+    const b = this.pano.brightest;
+    if (b) dots.push({ u: b.u, v: b.v, color: '#ff8a3d' }); // 밝은 곳 후보(본인 함수 없이 UV로 바로)
+    const sun = tryMine('dirToUv', () => dirToUv(this.lighting.sunDir, this.tmpUv2));
+    if (sun.ok) dots.push({ u: sun.value.x, v: sun.value.y, color: '#ffd54a' });
     this.minimap.draw(dots);
   }
 
@@ -362,10 +435,92 @@ export class App {
       .onChange((v: RayImpl) => (this.picker.impl = v));
     rf.add({ run: () => this.selfCheck() }, 'run').name('자체 점검 실행');
 
+    this.setupLightingGui();
+
     const r = this.gui.addFolder('렌더링');
     r.add(this, 'maxPixelRatio', [1, 1.5, 2, 3]).name('DPR 상한').onChange(() => this.resize());
     r.add(this, 'onDemand').name('바뀔 때만 그리기');
 
     if (window.innerWidth < 700) this.gui.close();
+  }
+
+  private setupLightingGui(): void {
+    const L = this.lighting;
+    const rerender = () => this.requestRender();
+    const lf = this.gui.addFolder('조명');
+    const tone = {
+      mapping: this.renderer.toneMapping as THREE.ToneMapping,
+    };
+    lf.add(tone, 'mapping', {
+      ACES: THREE.ACESFilmicToneMapping,
+      AgX: THREE.AgXToneMapping,
+      Neutral: THREE.NeutralToneMapping,
+      '없음': THREE.NoToneMapping,
+    })
+      .name('톤 매핑(가구만)')
+      .onChange((v: THREE.ToneMapping) => {
+        this.renderer.toneMapping = v;
+        rerender();
+      });
+    lf.add(this.renderer, 'toneMappingExposure', 0.2, 3, 0.01).name('노출').onChange(rerender);
+    lf.add(this.scene, 'environmentIntensity', 0, 3, 0.01).name('환경광 세기').onChange(rerender);
+    lf.add(L.sun, 'intensity', 0, 8, 0.05).name('태양 세기').onChange(rerender);
+    this.syncSunUi();
+    const setAngles = () => {
+      L.setSunAngles(this.sunUi.azimuth, this.sunUi.elevation);
+      rerender();
+    };
+    this.sunControllers = [
+      lf.add(this.sunUi, 'azimuth', -180, 180, 1).name('태양 방위각 (°)').onChange(setAngles),
+      lf.add(this.sunUi, 'elevation', 3, 89, 1).name('태양 고도 (°)').onChange(setAngles),
+    ];
+    lf.add(
+      {
+        go: () => {
+          const b = this.pano.brightest;
+          if (b && this.setSunFromUv(b.u, b.v)) toast(`가장 밝은 곳 (${b.u.toFixed(3)}, ${b.v.toFixed(3)}) 휘도 ${b.luminance.toFixed(1)}`);
+        },
+      },
+      'go',
+    ).name('가장 밝은 곳을 태양으로');
+
+    const sf = this.gui.addFolder('그림자');
+    sf.add({ size: L.sun.shadow.mapSize.x }, 'size', [512, 1024, 2048, 4096])
+      .name('그림자 맵 크기')
+      .onChange((v: number) => {
+        L.setMapSize(v);
+        rerender();
+      });
+    sf.add(L, 'range', 1, 15, 0.1)
+      .name('고정 범위 ± (m)')
+      .onChange(() => {
+        this.refitShadow();
+        rerender();
+      });
+    sf.add(this, 'autoFitShadow')
+      .name('자동 맞춤 (본인)')
+      .onChange(() => {
+        this.refitShadow();
+        rerender();
+      });
+    sf.add(L.sun.shadow, 'bias', -0.005, 0.005, 0.0001).name('bias').onChange(() => {
+      L.invalidate();
+      rerender();
+    });
+    sf.add(L.sun.shadow, 'normalBias', 0, 0.1, 0.001).name('normalBias').onChange(() => {
+      L.invalidate();
+      rerender();
+    });
+    sf.add(L.floor.material, 'opacity', 0, 1, 0.01).name('바닥 그림자 진하기').onChange(rerender);
+    sf.add(this, 'selfShadow')
+      .name('가구 자기 그림자')
+      .onChange(() => this.onFurnitureChanged());
+    sf.add(L.shadowHelper, 'visible')
+      .name('그림자 카메라 보기')
+      .onChange(() => {
+        L.shadowHelper.update();
+        rerender();
+      });
+    sf.close();
   }
 }

@@ -9,6 +9,7 @@ import {
   type WebGLRenderTarget,
 } from 'three';
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
+import { brightestUv } from '../lighting/brightest';
 
 export const PANORAMAS = [
   { id: 'small_empty_house', label: 'Small Empty House' },
@@ -30,6 +31,8 @@ export class PanoramaView {
   current: PanoramaId | null = null;
   /** 미니맵이 그릴 2D 이미지(배경 텍스처의 원본). */
   image: CanvasImageSource | null = null;
+  /** HDR에서 찾은 가장 밝은 영역(태양 후보). UV 규약은 equirect.ts와 같다. */
+  brightest: { u: number; v: number; luminance: number } | null = null;
   /** true면 교체할 때 이전 리소스를 해제하지 않는다(누수 대조 실험용). */
   leakControl = false;
 
@@ -65,6 +68,7 @@ export class PanoramaView {
     bg.mapping = EquirectangularReflectionMapping;
 
     hdr.mapping = EquirectangularReflectionMapping; // HDRLoader가 선형 색공간으로 만들어 준다
+    this.brightest = brightestUv(hdr); // CPU 쪽 픽셀 데이터가 있을 때(해제 전) 찾는다
     const env = this.pmrem.fromEquirectangular(hdr);
     hdr.dispose(); // PMREM으로 옮겼으니 원본 HDR은 GPU에서 내린다
 
