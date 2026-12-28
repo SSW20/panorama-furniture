@@ -11,6 +11,9 @@ import { MINE, mineDoneCount, tryMine } from './todo';
 import { FloorPicker, type RayImpl } from './geometry/FloorPicker';
 import { runSelfCheck } from './perf/selfCheck';
 import { showResults } from './ui/results';
+import { FurnitureLibrary, GLB_FURNITURE, type GlbKind } from './furniture/FurnitureLibrary';
+import { FurnitureEditor, ROTATE_STEP, type PlacedItem } from './furniture/FurnitureEditor';
+import { Tray } from './ui/tray';
 
 export interface AppElements {
   canvas: HTMLCanvasElement;
@@ -33,6 +36,9 @@ export class App {
   readonly hud: PerfHud;
   readonly minimap: Minimap;
   readonly picker: FloorPicker;
+  readonly library = new FurnitureLibrary();
+  readonly editor = new FurnitureEditor();
+  readonly tray: Tray;
   readonly gui = new GUI({ title: '설정' });
 
   /** 바닥에서 카메라까지 높이(m). 모든 바닥 거리가 이 값에 비례한다. */
@@ -71,14 +77,28 @@ export class App {
     this.floorMarker.visible = false;
     this.scene.add(this.floorMarker);
 
+    this.scene.add(this.editor.group);
+    this.editor.onChange = () => this.requestRender();
+    this.tray = new Tray(
+      GLB_FURNITURE.map((f) => ({ id: f.kind, label: f.label })),
+      {
+        onArm: (id) => {
+          if (id) toast('바닥을 누르면 그 자리에 놓는다');
+        },
+        onRotate: (dir) => this.rotateSelected(dir),
+        onDelete: () => this.deleteSelected(),
+      },
+    );
+
     new PointerRouter(el.canvas, {
       onTap: (x, y) => this.tap(x, y),
-      onDragStart: () => 'look',
+      onDragStart: (x, y) => this.dragStart(x, y),
       onLookDrag: (dx, dy) => this.lookDrag(dx, dy),
-      onMoveDrag: () => {},
-      onDragEnd: (_mode: DragMode) => {},
+      onMoveDrag: (x, y) => this.moveDrag(x, y),
+      onDragEnd: (mode: DragMode) => this.dragEnd(mode),
       onZoom: (scale) => this.zoom(scale),
     });
+    window.addEventListener('keydown', this.onKey);
 
     this.setupHud();
     this.setupGui();
@@ -110,7 +130,23 @@ export class App {
 
   private readonly tmpHit = new THREE.Vector3();
 
+  /**
+   * 탭 처리 순서
+   *  1. 트레이에서 가구를 골라 둔 상태면 → 바닥에 놓는다.
+   *  2. 가구를 눌렀으면 → 선택.
+   *  3. 바닥을 눌렀으면 → 선택 해제, 바닥 표시.
+   */
   private tap(clientX: number, clientY: number): void {
+    if (this.tray.armed) {
+      void this.placeArmed(clientX, clientY);
+      return;
+    }
+    const item = this.itemAt(clientX, clientY);
+    if (item) {
+      this.select(item);
+      return;
+    }
+    this.select(null);
     const p = this.picker.floorPoint(clientX, clientY, this.tmpHit);
     if (!p) {
       toast('바닥이 아니다(수평선 위이거나 너무 멀다)');
@@ -123,6 +159,90 @@ export class App {
     this.requestRender();
   }
 
+  private itemAt(clientX: number, clientY: number): PlacedItem | null {
+    const hits = this.picker.pick(clientX, clientY, this.editor.pickables());
+    return hits.length > 0 ? this.editor.itemFromObject(hits[0].object) : null;
+  }
+
+  private async placeArmed(clientX: number, clientY: number): Promise<void> {
+    const kind = this.tray.armed as GlbKind;
+    const p = this.picker.floorPoint(clientX, clientY, new THREE.Vector3());
+    if (!p) {
+      toast('바닥을 눌러야 놓을 수 있다');
+      return;
+    }
+    this.tray.arm(null);
+    const label = GLB_FURNITURE.find((f) => f.kind === kind)?.label ?? kind;
+    toast(`${label} 불러오는 중…`);
+    try {
+      const root = await this.library.instantiate(kind);
+      const item = this.editor.add(kind, label, root, p, this.camera.position);
+      this.select(item);
+      toast(`${label} 놓음 · 끌어서 이동, 버튼이나 R 키로 회전`);
+    } catch (err) {
+      console.error(err);
+      toast(`${label} 불러오기 실패`);
+    }
+  }
+
+  private select(item: PlacedItem | null): void {
+    this.editor.select(item);
+    this.tray.showSelection(item ? item.label : null);
+  }
+
+  private dragStart(clientX: number, clientY: number): DragMode {
+    const item = this.itemAt(clientX, clientY);
+    if (!item) return 'look';
+    this.select(item);
+    const p = this.picker.floorPoint(clientX, clientY, new THREE.Vector3());
+    // 가구 윗부분을 잡으면 그 픽셀의 바닥 점이 가구 뒤쪽 멀리에 있다. 그래도 오프셋을 쓰면 상대 이동은 맞다.
+    if (!p) return 'look';
+    const r = tryMine('FurnitureEditor.beginMove', () => this.editor.beginMove(item, p));
+    if (!r.ok) {
+      toast('이동: FurnitureEditor.beginMove가 아직 비어 있다 (본인 TODO) → 둘러보기로 처리', { once: true });
+      return 'look';
+    }
+    return 'move';
+  }
+
+  private moveDrag(clientX: number, clientY: number): void {
+    const p = this.picker.floorPoint(clientX, clientY, this.tmpHit);
+    if (!p) return; // 수평선 위로 끌면 마지막 위치에 둔다
+    const r = tryMine('FurnitureEditor.moveTo', () => this.editor.moveTo(p));
+    if (!r.ok) toast('이동: FurnitureEditor.moveTo가 아직 비어 있다 (본인 TODO)', { once: true });
+  }
+
+  private dragEnd(mode: DragMode): void {
+    if (mode === 'move') {
+      this.editor.moving = null;
+      this.requestRender();
+    }
+  }
+
+  private rotateSelected(dir: 1 | -1): void {
+    if (!this.editor.selected) return;
+    const r = tryMine('FurnitureEditor.rotateSelected', () => this.editor.rotateSelected(dir * ROTATE_STEP));
+    if (!r.ok) toast('회전: FurnitureEditor.rotateSelected가 아직 비어 있다 (본인 TODO)', { once: true });
+  }
+
+  private deleteSelected(): void {
+    const item = this.editor.selected;
+    if (!item) return;
+    this.editor.remove(item);
+    this.tray.showSelection(null);
+    toast(`${item.label} 삭제`);
+  }
+
+  private onKey = (e: KeyboardEvent): void => {
+    if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
+    if (e.key === 'Delete' || e.key === 'Backspace') this.deleteSelected();
+    else if (e.key === 'r' || e.key === 'R') this.rotateSelected(e.shiftKey ? 1 : -1);
+    else if (e.key === 'Escape') {
+      this.tray.arm(null);
+      this.select(null);
+    }
+  };
+
   /**
    * 카메라 높이를 바꾼다. 바닥 위 점은 h · d.xz / (−d.y)라서 h에 정확히 비례한다.
    * 그래서 이미 놓인 것들의 xz를 같은 비율로 옮기면 사진 속 같은 픽셀에 그대로 남는다.
@@ -133,6 +253,7 @@ export class App {
     this.camera.position.y = h;
     this.floorMarker.position.x *= ratio;
     this.floorMarker.position.z *= ratio;
+    this.editor.scaleFloorPositions(ratio);
     this.requestRender();
   }
 

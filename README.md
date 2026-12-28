@@ -46,6 +46,6 @@ AI 코딩 도구로 초안을 만들고, 직접 확인하고 고친 내용을 [V
 | `public/models/sofa_02.glb` | [Sofa 02](https://polyhaven.com/a/sofa_02) | Kirill Sannikov | CC0 | 1k glTF를 GLB 한 파일로 묶음(glTF-Transform `copy`) |
 | `public/models/modern_arm_chair_01.glb` | [Modern Arm Chair 01](https://polyhaven.com/a/modern_arm_chair_01) | Vibrant Nordic | CC0 | 같음 |
 | `public/models/wooden_table_02.glb` | [Wooden Table 02](https://polyhaven.com/a/wooden_table_02) | Serhii Khromov | CC0 | 같음 |
-| `public/models/steel_frame_shelves_01.glb` | [Steel Frame Shelves 01](https://polyhaven.com/a/steel_frame_shelves_01) | James Ray Cock | CC0 | 같음 |
+| `public/models/steel_frame_shelves_01.glb` | [Steel Frame Shelves 01](https://polyhaven.com/a/steel_frame_shelves_01) | James Ray Cock | CC0 | 같음. 파일 안 크기가 실제(높이 2.14 m)의 10배라 불러올 때 배율 0.1로 맞춤(`FurnitureLibrary.ts`) |
 
 라이브러리: [three.js](https://threejs.org) (MIT), [lil-gui](https://lil-gui.georgealways.com) (MIT).

@@ -131,12 +131,64 @@ body {
   outline: 2px solid #8d97ff;
 }
 
+#tray {
+  position: fixed;
+  left: 50%;
+  bottom: calc(12px + env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  display: flex;
+  gap: 6px;
+  max-width: calc(100vw - 24px);
+  overflow-x: auto;
+  padding: 6px;
+  border-radius: 12px;
+  background: rgba(0, 0, 0, 0.55);
+}
+#tray button {
+  margin: 0;
+  min-width: 64px;
+  min-height: 44px;
+  white-space: nowrap;
+}
+#tray button[aria-pressed='true'] {
+  background: #4a55d6;
+  border-color: #8d97ff;
+}
+
+#selection {
+  position: fixed;
+  right: 12px;
+  bottom: calc(76px + env(safe-area-inset-bottom));
+  display: none;
+  align-items: center;
+  padding: 6px 8px;
+  border-radius: 12px;
+  background: rgba(0, 0, 0, 0.6);
+}
+#selection.show {
+  display: flex;
+}
+#selection span {
+  margin: 0 6px;
+  color: #ffd54a;
+}
+#selection button {
+  min-height: 44px;
+}
+
 @media (max-width: 700px) {
   #minimap {
     width: 150px;
   }
   #hud {
     font-size: 10px;
+    bottom: calc(130px + env(safe-area-inset-bottom));
+  }
+  #selection {
+    left: 12px;
+    right: 12px;
+    bottom: calc(72px + env(safe-area-inset-bottom));
+    justify-content: center;
   }
 }
 
