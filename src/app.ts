@@ -20,6 +20,7 @@ import type { Controller } from 'lil-gui';
 import { installGLResourceTracker, type GLResourceTracker } from './perf/GLResourceTracker';
 import { GpuTimer } from './perf/GpuTimer';
 import { Bookshelf, BOOKSHELF_LIMITS, DEFAULT_BOOKSHELF, type BookshelfParams, type BuildMode } from './furniture/procedural/Bookshelf';
+import { MeasureTool } from './measure/MeasureTool';
 import {
   benchBookshelfChurn,
   benchGlbLoadUnload,
@@ -57,7 +58,13 @@ export class App {
   /** 본인 GL 리소스 추적기. 미구현이면 null. */
   readonly tracker: GLResourceTracker | null;
   readonly gpuTimer: GpuTimer;
+  readonly measure: MeasureTool;
   readonly gui = new GUI({ title: '설정' });
+
+  /** 보정에 쓸 실제 길이(m). 예: 문 폭, 타일 한 변. */
+  knownLength = 0.8;
+  private heightUi = { height: 1.5 };
+  private heightController: Controller | null = null;
 
   /** 그림자 카메라 범위를 가구에 맞춰 자동으로 정한다(fitShadowCamera, 본인 TODO). */
   autoFitShadow = false;
@@ -129,11 +136,14 @@ export class App {
     this.lighting = new Lighting(this.renderer, this.scene);
     this.scene.add(this.editor.group);
     this.editor.onChange = () => this.onFurnitureChanged();
+    this.measure = new MeasureTool(document.body);
+    this.scene.add(this.measure.group);
     this.tray = new Tray(
-      [...GLB_FURNITURE.map((f) => ({ id: f.kind as string, label: f.label as string })), { id: 'bookshelf', label: '책장(절차적)' }],
+      [...GLB_FURNITURE.map((f) => ({ id: f.kind as string, label: f.label as string })), { id: 'bookshelf', label: '책장(절차적)' }, { id: 'measure', label: '거리 재기' }],
       {
         onArm: (id) => {
-          if (id) toast('바닥을 누르면 그 자리에 놓는다');
+          if (id === 'measure') toast('바닥에서 시작점과 끝점을 차례로 누른다');
+          else if (id) toast('바닥을 누르면 그 자리에 놓는다');
         },
         onRotate: (dir) => this.rotateSelected(dir),
         onDelete: () => this.deleteSelected(),
@@ -187,6 +197,10 @@ export class App {
    *  3. 바닥을 눌렀으면 → 선택 해제, 바닥 표시.
    */
   private tap(clientX: number, clientY: number): void {
+    if (this.tray.armed === 'measure') {
+      this.measureTap(clientX, clientY);
+      return;
+    }
     if (this.tray.armed) {
       void this.placeArmed(clientX, clientY);
       return;
@@ -207,6 +221,42 @@ export class App {
     const d = Math.hypot(p.x - this.camera.position.x, p.z - this.camera.position.z);
     toast(`바닥 (${p.x.toFixed(2)}, ${p.z.toFixed(2)}) m · 카메라에서 수평 ${d.toFixed(2)} m`);
     this.requestRender();
+  }
+
+  private measureTap(clientX: number, clientY: number): void {
+    const p = this.picker.floorPoint(clientX, clientY, new THREE.Vector3());
+    if (!p) {
+      toast('바닥이 아니다(수평선 위이거나 너무 멀다)');
+      return;
+    }
+    // 1px 민감도: 옆·아래 픽셀의 바닥 점이 얼마나 떨어져 있나
+    let s = 0;
+    for (const [dx, dy] of [[1, 0], [0, 1]]) {
+      const q = this.picker.floorPoint(clientX + dx, clientY + dy, new THREE.Vector3());
+      if (q) s = Math.max(s, q.distanceTo(p));
+    }
+    this.measure.addPoint(p, s);
+    this.requestRender();
+  }
+
+  /**
+   * 마지막 측정이 실제로 knownLength라고 보고 카메라 높이를 고친다.
+   * 거리 ∝ h 이므로 h_new = h × (실제 / 잰 값).
+   */
+  private calibrateHeight(): void {
+    const d = this.measure.distance();
+    if (d === null || d < 1e-3) {
+      toast('먼저 거리를 잰다(거리 재기 → 두 점)');
+      return;
+    }
+    const raw = this.cameraHeight * (this.knownLength / d);
+    const h = Math.min(3, Math.max(0.5, raw));
+    const before = this.cameraHeight;
+    this.setCameraHeight(h);
+    toast(
+      `카메라 높이 ${before.toFixed(3)} → ${h.toFixed(3)} m` + (h !== raw ? ` (계산값 ${raw.toFixed(3)} m는 범위 0.5~3 m 밖이라 자름)` : ''),
+      { ms: 4000 },
+    );
   }
 
   private itemAt(clientX: number, clientY: number): PlacedItem | null {
@@ -366,6 +416,9 @@ export class App {
     this.floorMarker.position.x *= ratio;
     this.floorMarker.position.z *= ratio;
     this.editor.scaleFloorPositions(ratio);
+    this.measure.scale(ratio);
+    this.heightUi.height = h;
+    this.heightController?.updateDisplay();
     this.requestRender();
   }
 
@@ -469,6 +522,7 @@ export class App {
     }
 
     this.gpuTimer.poll();
+    this.measure.updateLabel(this.camera, this.el.canvas);
     this.updateMinimap();
     this.hud.tick(time, cpuMs);
   };
@@ -544,10 +598,25 @@ export class App {
       .name('사진')
       .onChange((id: PanoramaId) => void this.loadPanorama(id));
 
-    const cam = { height: this.cameraHeight };
-    f.add(cam, 'height', 0.8, 2.2, 0.01)
+    this.heightUi.height = this.cameraHeight;
+    this.heightController = f
+      .add(this.heightUi, 'height', 0.5, 3, 0.01)
       .name('카메라 높이 (m)')
       .onChange((h: number) => this.setCameraHeight(h));
+
+    const mf = this.gui.addFolder('측정');
+    mf.add(this, 'knownLength', 0.05, 10, 0.01).name('아는 실제 길이 (m)');
+    mf.add({ go: () => this.calibrateHeight() }, 'go').name('마지막 측정으로 높이 보정');
+    mf.add(
+      {
+        go: () => {
+          this.measure.clear();
+          this.requestRender();
+        },
+      },
+      'go',
+    ).name('측정 지우기');
+    mf.close();
 
     const ray = { impl: this.picker.impl as RayImpl };
     const rf = this.gui.addFolder('레이');
